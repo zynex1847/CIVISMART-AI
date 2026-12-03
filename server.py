@@ -96,6 +96,15 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/health':
             with connect() as c: c.execute('SELECT 1').fetchone()
             return self.reply({'ok':True})
+        if path=='/api/public/analytics':
+            # Only aggregate service counts: no identities, addresses, tracking IDs or photos.
+            with connect() as c:
+                counts=[dict(x) for x in c.execute('SELECT status,COUNT(*) AS total FROM complaints GROUP BY status')]
+                departments=[dict(x) for x in c.execute('SELECT department,COUNT(*) AS total FROM complaints GROUP BY department')]
+                days=[(datetime.now(timezone.utc)-timedelta(days=i)).strftime('%Y-%m-%d') for i in range(6,-1,-1)]
+                daily={x['day']:x['total'] for x in c.execute('SELECT substr(created,1,10) AS day,COUNT(*) AS total FROM complaints WHERE created>=? GROUP BY day',(days[0],))}
+                avg=c.execute("SELECT AVG(julianday(e.closed_at)-julianday(c.created)) FROM complaints c JOIN (SELECT id,MAX(at) AS closed_at FROM events GROUP BY id) e ON e.id=c.id WHERE c.status='Closed'").fetchone()[0]
+                return self.reply({'counts':counts,'departments':departments,'trend':[{'day':d,'total':daily.get(d,0)} for d in days],'average_resolution_days':round(max(0,avg),2) if avg is not None else None})
         if path in ('/api/staff','/api/mine','/api/admin'):
             with connect() as c:
                 u=self.user(c)
